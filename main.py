@@ -13,9 +13,10 @@ CAR_COLOR = (220, 60, 50)
 SENSOR_COLOR = (0, 120, 255)
 FPS = 60                        # loop runs 60 times per second
 TURN_RATE = 4.0                 # degrees the car turns per frame at full steer
-START = (450, 115, 0)
-SENSOR_ANGLES = [-30, 30]   # degrees from the heading: negative = left, positive = right
-SENSOR_DISTANCE = 25        # pixels ahead of the car's centre          # x, y, heading (degrees, 0 = pointing right)
+START = (450, 115, 0)           # x, y, heading (degrees, 0 = pointing right)
+SENSOR_ANGLES = [-40, -20, 0, 20, 40]
+KP = 0.05                       # degrees from the heading: negative = left, positive = right
+SENSOR_DISTANCE = 25            # pixels ahead of the car's centre
 
 
 class Car:
@@ -23,17 +24,15 @@ class Car:
         self.x = x
         self.y = y
         self.heading = heading  # degrees: 0 = right, 90 = down (screen y grows downward)
-        self.speed = 8.0        # pixels per frame
+        self.speed = 5.0        # pixels per frame
 
     def move(self, steer):
         """steer: -1.0 = full left, 0.0 = straight, +1.0 = full right."""
-        # TODO Step 7: turn the car, then move it forward along its heading.
         steer = max(-1.0, min(1.0, steer))    # 1. keep steer between -1 and +1
         self.heading += steer * TURN_RATE     # 2. turn
         rad = math.radians(self.heading)      # 3. degrees to radians
         self.x += math.cos(rad) * self.speed  # 4. move forward in x
-        self.y += math.sin(rad) * self.speed  #    and in yr
-        
+        self.y += math.sin(rad) * self.speed  #    and in y
 
     def draw(self, screen):
         rad = math.radians(self.heading)
@@ -67,33 +66,22 @@ def read_sensors(car, track):
     """Return one True/False per sensor point: is it on the dark line?"""
     points = sensor_points(car)
     return [on_line(track, x, y) for x, y in points]
-    
+
 
 # THINK
-last_steer = 0.0  # put this line ABOVE the function: it remembers the last decision
-
+count_off_line= 0
+last_steer = 0.0  # remembers the last steering decision
 def brain(readings):
-    """Turn the sensor readings into a steering value from -1.0 to +1.0."""
     global last_steer
-    left, right = readings[0], readings[-1]
-    # TODO: one if / elif branch per row of your table,
-    # each one setting last_steer
-    last_steer = 0.0  # ֆունկցիայից ՎԵՐԵՎ
-
-def brain(readings):
-    """Turn the sensor readings into a steering value from -1.0 to +1.0."""
-    global last_steer
-    left, right = readings[0], readings[-1]
-    if left and right:
-        last_steer = 0.0
-    elif left and not right:
-        last_steer = -1.0
-    elif not left and right:
-        last_steer = 1.0
-    
+    global count_off_line                                                   #թույլ է տալիս փոխել ֆունկցիայից դուրս գտնվող last_steer փոփոխականը
+    seen = [angle for angle, on in zip(SENSOR_ANGLES, readings) if on]  #վերադարծնում է յուրաքանչյուր սենսորի անկյունը իր ցուցմունքի հետ
+    if not seen:                                                        #եթե ոչ մի սենսոր չի տեսել գիծը շարունակում է թեքել ղեկը այնպես, ինչպես վերջին պահին էր
+        count_off_line +=1                                                                     
+        return last_steer
+    count_off_line = 0                                               # lost the line: keep the last decision
+    error = sum(seen) / len(seen)                                       # where is the line? negative = to the left   — հաշվում է գիծը տեսնող սենսորների անկյունների միջին թվաբանականը
+    last_steer = KP * error                                             #բազմապատկում է ուժեղացման գործակցով (KP = 0.03) որպեսզի ստանա ղեկի թեքման չափը։
     return last_steer
-    
-
 
 # Manual driving
 def keyboard_steer():
@@ -114,6 +102,8 @@ def on_line(track, x, y):
 
 
 def main():
+    global last_steer
+    global count_off_line
     pygame.init()
     screen = pygame.display.set_mode((WIDTH, HEIGHT))
     pygame.display.set_caption("Self-driving 2D car")
@@ -125,6 +115,10 @@ def main():
     autopilot = False
     frames_off_line = 0
     steer = 0.0
+    wobble = 0.0 
+    prev_steer = 0.0
+    frames = 0
+    line_lost = False
 
     running = True
     while running:
@@ -136,18 +130,35 @@ def main():
                     running = False
                 elif event.key == pygame.K_a:
                     autopilot = not autopilot
+                    count_off_line = 0
+                    line_lost = False
                 elif event.key == pygame.K_r:
                     car = Car(*START)
                     frames_off_line = 0
+                    wobble = 0.0 
+                    prev_steer = 0.0
+                    frames = 0
+                    count_off_line = 0
+                    last_steer = 0
+                    line_lost = False
                 elif event.key == pygame.K_UP:
                     car.speed += 0.5
                 elif event.key == pygame.K_DOWN:
                     car.speed = max(0.0, car.speed - 0.5)
 
-        readings = read_sensors(car, track)
-        print(readings)                               # SENSE
-        steer = brain(readings) if autopilot else keyboard_steer()          # THINK
-        car.move(steer)                                                     # ACT
+        readings = read_sensors(car, track)                                 # SENSE
+        if autopilot:
+            steer = brain(readings)                                         # THINK
+            if count_off_line >= 30:
+                car.speed = 0
+                line_lost = True                                     
+        else: 
+            steer = keyboard_steer()         
+        
+        car.move(steer)                                                       #Act
+        wobble += abs(steer - prev_steer)
+        prev_steer = steer
+        frames += 1                                                    
 
         if not on_line(track, car.x, car.y):
             frames_off_line += 1
@@ -158,10 +169,16 @@ def main():
             pygame.draw.circle(screen, SENSOR_COLOR, (int(sx), int(sy)), 4)
 
         mode = "AUTOPILOT" if autopilot else "MANUAL"
-        text = f"{mode}   steer: {steer:+.2f}   frames off line: {frames_off_line}"
+        text = f"{mode}   steer: {steer:+.2f}   frames off line: {frames_off_line} wobble / frames: {wobble / frames:+.2f}"
         screen.blit(font.render(text, True, (20, 20, 20)), (12, 12))
         screen.blit(font.render("[A] autopilot   [R] reset   [Esc] quit", True, (90, 90, 90)), (12, 36))
 
+
+        if line_lost:
+            lost_surf = font.render("LINE LOST: STOPPED", True, (200, 20, 20))
+            screen.blit(lost_surf, (12, 62))
+
+        
         pygame.display.flip()
         clock.tick(FPS)
 
